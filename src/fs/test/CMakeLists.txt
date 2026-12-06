@@ -31,3 +31,6 @@ target_compile_options(fs PUBLIC "-fno-builtin")
 
 add_executable(cache_test cache_test.cpp)
 target_link_libraries(cache_test fs mock pthread)
+
+add_executable(recovery_cut_test recovery_cut_test.cpp)
+target_link_libraries(recovery_cut_test fs mock pthread)

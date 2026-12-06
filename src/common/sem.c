@@ -87,9 +87,7 @@ bool _wait_sem(Semaphore *sem, bool alertable)
 // Compatibility for Lab 4 callers: only return on a real semaphore post.
 void wait_sem_uninterruptible(Semaphore *sem)
 {
-    do {
-        _lock_sem(sem);
-    } while (!_wait_sem(sem, false));
+    unalertable_wait_sem(sem);
 }
 
 void _post_sem(Semaphore *sem)

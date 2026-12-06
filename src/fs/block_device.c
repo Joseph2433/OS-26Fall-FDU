@@ -1,3 +1,4 @@
+#include <common/string.h>
 #include <driver/virtio.h>
 #include <fs/block_device.h>
 

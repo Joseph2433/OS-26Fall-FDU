@@ -33,9 +33,10 @@ NO_RETURN void idle_entry()
 NO_RETURN void kernel_entry()
 {
     printk("Hello world! (Core %lld)\n", cpuid());
-    // proc_test();
-    // vm_test();
-    // user_proc_test();
+    proc_test();
+    vm_test();
+    user_proc_test();
+    wait_state_test();
     io_test();
 
     Buf mbr = { .block_no = 0, .flags = 0 };

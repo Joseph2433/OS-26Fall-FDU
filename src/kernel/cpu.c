@@ -98,8 +98,9 @@ void set_cpu_on()
 
 void set_cpu_off()
 {
-    if (!_arch_disable_trap()) 
-        PANIC();
+    // The return value is the previous mask, not a success flag.
+    if (_arch_disable_trap())
+        arch_isb();
     cpus[cpuid()].online = false;
     printk("CPU %lld: stopped\n", cpuid());
 }
