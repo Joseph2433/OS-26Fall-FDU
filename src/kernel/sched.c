@@ -8,6 +8,23 @@
 
 static SpinLock sched_lock;
 static ListNode run_queue;
+static struct timer slice_timer[NCPU];
+enum { RR_SLICE_MS = 5 };
+
+static void slice_expired(struct timer *timer)
+{
+    // Rearm on this CPU before yield(): the suspended task may resume elsewhere.
+    set_cpu_timer(timer);
+    yield();
+}
+
+void init_sched_timer(void)
+{
+    struct timer *timer = &slice_timer[cpuid()];
+    timer->elapse = RR_SLICE_MS;
+    timer->handler = slice_expired;
+    set_cpu_timer(timer);
+}
 
 extern void swtch(KernelContext *new_ctx, KernelContext **old_ctx);
 
@@ -67,7 +84,7 @@ bool is_unused(Proc *p)
 bool activate_proc(Proc *p)
 {
     acquire_sched_lock();
-    if (p->state == RUNNING || p->state == RUNNABLE) {
+    if (p->state == RUNNING || p->state == RUNNABLE || p->state == ZOMBIE) {
         release_sched_lock();
         return false;
     }
@@ -111,6 +128,10 @@ void sched(enum procstate new_state)
 {
     auto this = thisproc();
     ASSERT(this->state == RUNNING);
+    if (this->killed && new_state != ZOMBIE) {
+        release_sched_lock();
+        return;
+    }
     update_this_state(new_state);
     auto next = pick_next();
     update_this_proc(next);

@@ -36,7 +36,7 @@ struct schinfo {
 };
 
 typedef struct Proc {
-    bool killed;
+    _Atomic bool killed; // Set by another CPU, read on the way back to EL0.
     bool idle;
     int pid;
     int exitcode;

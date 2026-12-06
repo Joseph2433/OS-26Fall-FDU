@@ -64,6 +64,7 @@ void init_proc(Proc *p)
     init_list_node(&p->children);
     init_list_node(&p->ptnode);
     init_schinfo(&p->schinfo);
+    init_pgdir(&p->pgdir);
     p->kstack = kalloc_page();
     ASSERT(p->kstack != NULL);
     // Both frames have sizes divisible by 16, preserving the AArch64 SP ABI.
@@ -118,8 +119,10 @@ int wait(int *exitcode)
     }
     release_spinlock(&tree_lock);
 
-    while (!wait_sem(&p->childexit))
-        ;
+    while (!wait_sem(&p->childexit)) {
+        if (p->killed)
+            return -1; // Let an interrupted wait return to the trap exit.
+    }
     acquire_spinlock(&tree_lock);
     for (ListNode *node = p->children.next; node != &p->children; node = node->next) {
         Proc *child = container_of(node, Proc, ptnode);
@@ -143,6 +146,7 @@ NO_RETURN void exit(int code)
 {
     Proc *p = thisproc();
     ASSERT(p != &root_proc && !p->idle);
+    free_pgdir(&p->pgdir);
     acquire_spinlock(&tree_lock);
     p->exitcode = code;
     while (!_empty_list(&p->children)) {
@@ -164,9 +168,36 @@ NO_RETURN void exit(int code)
     PANIC();
 }
 
+// Walk the tree using its parent links, without consuming kernel stack per child.
+static Proc *find_pid_locked(int pid)
+{
+    Proc *p = &root_proc;
+    for (;;) {
+        if (p->pid == pid)
+            return p;
+        if (!_empty_list(&p->children)) {
+            p = container_of(p->children.next, Proc, ptnode);
+            continue;
+        }
+        while (p != &root_proc && p->ptnode.next == &p->parent->children)
+            p = p->parent;
+        if (p == &root_proc)
+            return NULL;
+        p = container_of(p->ptnode.next, Proc, ptnode);
+    }
+}
+
 int kill(int pid)
 {
-    // TODO:
-    // Set the killed flag of the proc to true and return 0.
-    // Return -1 if the pid is invalid (proc not found).
+    acquire_spinlock(&tree_lock);
+    Proc *p = find_pid_locked(pid);
+    if (!p || is_unused(p)) {
+        release_spinlock(&tree_lock);
+        return -1;
+    }
+    // Keep the tree lock through the wakeup so wait() cannot reclaim p.
+    p->killed = true;
+    activate_proc(p);
+    release_spinlock(&tree_lock);
+    return 0;
 }
