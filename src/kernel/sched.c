@@ -6,35 +6,61 @@
 #include <kernel/cpu.h>
 #include <common/rbtree.h>
 
-extern bool panic_flag;
+static SpinLock sched_lock;
+static ListNode run_queue;
+static struct timer slice_timer[NCPU];
+enum { RR_SLICE_MS = 5 };
+
+static void slice_expired(struct timer *timer)
+{
+    // Rearm on this CPU before yield(): the suspended task may resume elsewhere.
+    set_cpu_timer(timer);
+    yield();
+}
+
+void init_sched_timer(void)
+{
+    struct timer *timer = &slice_timer[cpuid()];
+    timer->elapse = RR_SLICE_MS;
+    timer->handler = slice_expired;
+    set_cpu_timer(timer);
+}
 
 extern void swtch(KernelContext *new_ctx, KernelContext **old_ctx);
 
 void init_sched()
 {
-    // TODO: initialize the scheduler
-    // 1. initialize the resources (e.g. locks, semaphores)
-    // 2. initialize the scheduler info of each CPU
+    init_spinlock(&sched_lock);
+    init_list_node(&run_queue);
+    for (int i = 0; i < NCPU; i++) {
+        Proc *idle = &cpus[i].sched.idle;
+        idle->idle = true;
+        idle->pid = -1 - i;
+        idle->state = RUNNING;
+        init_schinfo(&idle->schinfo);
+        // The boot stack becomes this CPU's idle stack on its first switch.
+        cpus[i].sched.current = idle;
+    }
 }
 
 Proc *thisproc()
 {
-    // TODO: return the current process
+    return cpus[cpuid()].sched.current;
 }
 
 void init_schinfo(struct schinfo *p)
 {
-    // TODO: initialize your customized schinfo for every newly-created process
+    init_list_node(&p->run_node);
 }
 
 void acquire_sched_lock()
 {
-    // TODO: acquire the sched_lock if need
+    acquire_spinlock(&sched_lock);
 }
 
 void release_sched_lock()
 {
-    // TODO: release the sched_lock if need
+    release_spinlock(&sched_lock);
 }
 
 bool is_zombie(Proc *p)
@@ -57,28 +83,42 @@ bool is_unused(Proc *p)
 
 bool activate_proc(Proc *p)
 {
-    // TODO:
-    // if the proc->state is RUNNING/RUNNABLE, do nothing
-    // if the proc->state if SLEEPING/UNUSED, set the process state to RUNNABLE and add it to the sched queue
-    // else: panic
+    acquire_sched_lock();
+    if (p->state == RUNNING || p->state == RUNNABLE || p->state == ZOMBIE) {
+        release_sched_lock();
+        return false;
+    }
+    ASSERT(!p->idle && (p->state == SLEEPING || p->state == UNUSED));
+    ASSERT(_empty_list(&p->schinfo.run_node));
+    p->state = RUNNABLE;
+    _insert_into_list(run_queue.prev, &p->schinfo.run_node);
+    release_sched_lock();
+    return true;
 }
 
 static void update_this_state(enum procstate new_state)
 {
-    // TODO: if you use template sched function, you should implement this routinue
-    // update the state of current process to new_state, and modify the sched queue if necessary
+    Proc *p = thisproc();
+    ASSERT(new_state == RUNNABLE || new_state == SLEEPING || new_state == ZOMBIE);
+    ASSERT(!p->idle || new_state == RUNNABLE);
+    p->state = new_state;
+    // Only RUNNABLE non-idle processes are on the shared FIFO queue.
+    if (!p->idle && new_state == RUNNABLE)
+        _insert_into_list(run_queue.prev, &p->schinfo.run_node);
 }
 
 static Proc *pick_next()
 {
-    // TODO: if using template sched function, you should implement this routinue
-    // choose the next process to run, and return idle if no runnable process
+    if (_empty_list(&run_queue))
+        return &cpus[cpuid()].sched.idle;
+    ListNode *node = run_queue.next;
+    _detach_from_list(node);
+    return container_of(node, Proc, schinfo.run_node);
 }
 
 static void update_this_proc(Proc *p)
 {
-    // TODO: you should implement this routinue
-    // update thisproc to the choosen process
+    cpus[cpuid()].sched.current = p;
 }
 
 // A simple scheduler.
@@ -88,6 +128,10 @@ void sched(enum procstate new_state)
 {
     auto this = thisproc();
     ASSERT(this->state == RUNNING);
+    if (this->killed && new_state != ZOMBIE) {
+        release_sched_lock();
+        return;
+    }
     update_this_state(new_state);
     auto next = pick_next();
     update_this_proc(next);
