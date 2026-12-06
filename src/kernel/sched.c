@@ -124,14 +124,10 @@ static void update_this_proc(Proc *p)
 // A simple scheduler.
 // You are allowed to replace it with whatever you like.
 // call with sched_lock
-void sched(enum procstate new_state)
+static void switch_locked(enum procstate new_state)
 {
     auto this = thisproc();
     ASSERT(this->state == RUNNING);
-    if (this->killed && new_state != ZOMBIE) {
-        release_sched_lock();
-        return;
-    }
     update_this_state(new_state);
     auto next = pick_next();
     update_this_proc(next);
@@ -142,6 +138,20 @@ void sched(enum procstate new_state)
         swtch(next->kcontext, &this->kcontext);
     }
     release_sched_lock();
+}
+
+void sched(enum procstate new_state)
+{
+    if (thisproc()->killed && new_state != ZOMBIE) {
+        release_sched_lock();
+        return;
+    }
+    switch_locked(new_state);
+}
+
+void sched_sleep_uninterruptible(void)
+{
+    switch_locked(SLEEPING);
 }
 
 u64 proc_entry(void (*entry)(u64), u64 arg)

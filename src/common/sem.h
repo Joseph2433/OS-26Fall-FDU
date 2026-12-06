@@ -19,6 +19,8 @@ typedef struct {
 void init_sem(Semaphore *, int val);
 void _post_sem(Semaphore *);
 bool _wait_sem(Semaphore *);
+// Returns only after consuming a post, including when a kill is pending.
+void wait_sem_uninterruptible(Semaphore *);
 bool _get_sem(Semaphore *);
 int _query_sem(Semaphore *);
 void _lock_sem(Semaphore *);

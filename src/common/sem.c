@@ -59,7 +59,7 @@ int post_all_sem(Semaphore *sem)
     return ret;
 }
 
-bool _wait_sem(Semaphore *sem)
+static bool wait_locked(Semaphore *sem, bool interruptible)
 {
     if (--sem->val >= 0) {
         release_spinlock(&sem->lock);
@@ -71,7 +71,10 @@ bool _wait_sem(Semaphore *sem)
     _insert_into_list(&sem->sleeplist, &wait->slnode);
     acquire_sched_lock();
     release_spinlock(&sem->lock);
-    sched(SLEEPING);
+    if (interruptible)
+        sched(SLEEPING);
+    else
+        sched_sleep_uninterruptible();
     acquire_spinlock(&sem->lock); // also the lock for waitdata
     if (!wait->up) // wakeup by other sources
     {
@@ -82,6 +85,19 @@ bool _wait_sem(Semaphore *sem)
     bool ret = wait->up;
     kfree(wait);
     return ret;
+}
+
+bool _wait_sem(Semaphore *sem)
+{
+    return wait_locked(sem, true);
+}
+
+void wait_sem_uninterruptible(Semaphore *sem)
+{
+    // kill() or another activation can wake a waiter without posting a token.
+    do {
+        _lock_sem(sem);
+    } while (!wait_locked(sem, false));
 }
 
 void _post_sem(Semaphore *sem)
