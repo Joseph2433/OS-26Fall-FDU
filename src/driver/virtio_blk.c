@@ -9,8 +9,11 @@
 
 #define VIRTIO_MAGIC 0x74726976
 
+enum { DESCS_PER_REQUEST = 3 };
+
 struct disk {
     SpinLock lk;
+    Semaphore request_slots;
     struct virtq virtq;
 } disk;
 
@@ -62,7 +65,7 @@ int virtio_blk_rw(Buf *b)
     enum diskop op = DREAD;
     if (b->flags & B_DIRTY)
         op = DWRITE;
-    
+
     init_sem(&b->sem, 0);
 
     u64 sector = b->block_no;
@@ -77,50 +80,51 @@ int virtio_blk_rw(Buf *b)
     hdr.reserved = 0;
     hdr.sector = sector;
 
+    // Reserve a whole header/data/status chain before taking the queue lock.
+    unalertable_wait_sem(&disk.request_slots);
     acquire_spinlock(&disk.lk);
 
     int d0 = alloc_desc(&disk.virtq);
-    if (d0 < 0)
-        return -1;
     disk.virtq.desc[d0].addr = (u64)V2P(&hdr);
     disk.virtq.desc[d0].len = sizeof(hdr);
     disk.virtq.desc[d0].flags = VIRTQ_DESC_F_NEXT;
 
     int d1 = alloc_desc(&disk.virtq);
-    if (d1 < 0)
-        return -1;
     disk.virtq.desc[d0].next = d1;
     disk.virtq.desc[d1].addr = (u64)V2P(b->data);
-    disk.virtq.desc[d1].len = 512;
+    disk.virtq.desc[d1].len = BSIZE;
     disk.virtq.desc[d1].flags = VIRTQ_DESC_F_NEXT;
     if (op == DREAD)
         disk.virtq.desc[d1].flags |= VIRTQ_DESC_F_WRITE;
 
     int d2 = alloc_desc(&disk.virtq);
-    if (d2 < 0)
-        return -1;
     disk.virtq.desc[d1].next = d2;
     disk.virtq.desc[d2].addr = (u64)V2P(&disk.virtq.info[d0].status);
     disk.virtq.desc[d2].len = sizeof(disk.virtq.info[d0].status);
     disk.virtq.desc[d2].flags = VIRTQ_DESC_F_WRITE;
     disk.virtq.desc[d2].next = 0;
 
+    disk.virtq.info[d0].buf = b;
+    disk.virtq.info[d0].done = false;
+    disk.virtq.info[d0].status = 0xff; // Device overwrites this on completion.
+
     disk.virtq.avail->ring[disk.virtq.avail->idx % NQUEUE] = d0;
+    arch_dsb_sy(); // Publish descriptors and ring entry before advancing idx.
     disk.virtq.avail->idx++;
-
-    disk.virtq.info[d0].buf = b->data;
-
     arch_fence();
     REG(VIRTIO_REG_QUEUE_NOTIFY) = 0;
     arch_fence();
 
-    /* LAB 4 TODO 1 BEGIN */
-    
-    /* LAB 4 TODO 1 END */
+    while (!disk.virtq.info[d0].done) {
+        release_spinlock(&disk.lk);
+        unalertable_wait_sem(&b->sem);
+        acquire_spinlock(&disk.lk);
+    }
 
-    disk.virtq.info[d0].done = 0;
+    disk.virtq.info[d0].buf = NULL;
     free_desc(&disk.virtq, d0);
     release_spinlock(&disk.lk);
+    post_sem(&disk.request_slots);
     return 0;
 }
 
@@ -131,19 +135,17 @@ static void virtio_blk_intr()
     u32 intr_status = REG(VIRTIO_REG_INTERRUPT_STATUS);
     REG(VIRTIO_REG_INTERRUPT_ACK) = intr_status & 0x3;
 
-    int d0;
     while (disk.virtq.last_used_idx != disk.virtq.used->idx) {
-        d0 = disk.virtq.used->ring[disk.virtq.last_used_idx % NQUEUE].id;
-        if (disk.virtq.info[d0].status != 0) {
+        arch_dsb_sy(); // Observe the used entry, status and data after used->idx.
+        u32 d0 = disk.virtq.used->ring[disk.virtq.last_used_idx % NQUEUE].id;
+        ASSERT(d0 < NQUEUE && disk.virtq.info[d0].buf && !disk.virtq.info[d0].done);
+        if (disk.virtq.info[d0].status != VIRTIO_BLK_S_OK) {
             PANIC();
         }
 
-        /* LAB 4 TODO 2 BEGIN */
-    
-        /* LAB 4 TODO 2 END */
-
-        disk.virtq.info[d0].buf = NULL;
+        disk.virtq.info[d0].done = true;
         disk.virtq.last_used_idx++;
+        post_sem(&disk.virtq.info[d0].buf->sem);
     }
 
     release_spinlock(&disk.lk);
@@ -249,6 +251,7 @@ void virtio_init()
 
     arch_fence();
 
-    set_interrupt_handler(VIRTIO_BLK_IRQ, virtio_blk_intr);
     init_spinlock(&disk.lk);
+    init_sem(&disk.request_slots, NQUEUE / DESCS_PER_REQUEST);
+    set_interrupt_handler(VIRTIO_BLK_IRQ, virtio_blk_intr);
 }

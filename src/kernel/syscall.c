@@ -1,24 +1,23 @@
 #include <kernel/syscall.h>
-#include <kernel/sched.h>
-#include <kernel/printk.h>
-#include <common/sem.h>
 #include <test/test.h>
-#include <aarch64/intrinsic.h>
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Woverride-init"
+typedef u64 (*Syscall)(u64, u64, u64, u64, u64, u64);
 
-void *syscall_table[NR_SYSCALL] = {
-    [0 ... NR_SYSCALL - 1] = NULL,
-    [SYS_myreport] = (void *)syscall_myreport,
+// The syscall ABI supplies six arguments; myreport consumes only the first.
+static u64 report_entry(u64 id, u64, u64, u64, u64, u64)
+{
+    return syscall_myreport(id);
+}
+
+Syscall syscall_table[NR_SYSCALL] = {
+    [SYS_myreport] = report_entry,
 };
 
 void syscall_entry(UserContext *context)
 {
-    // TODO
-    // Invoke syscall_table[id] with args and set the return value.
-    // id is stored in x8. args are stored in x0-x5. return value is stored in x0.
-    // be sure to check the range of id. if id >= NR_SYSCALL, panic.
+    u64 *x = context->x;
+    u64 id = x[8];
+    if (id >= NR_SYSCALL || !syscall_table[id])
+        PANIC();
+    x[0] = syscall_table[id](x[0], x[1], x[2], x[3], x[4], x[5]);
 }
-
-#pragma GCC diagnostic pop

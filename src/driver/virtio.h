@@ -81,7 +81,7 @@ struct virtq_used_elem {
 #define VIRTQ_USED_F_NO_NOTIFY 1
 struct virtq_used {
     u16 flags;
-    u16 idx;
+    volatile u16 idx; // Published by the device.
     struct virtq_used_elem ring[NQUEUE];
 } __attribute__((packed, aligned(4)));
 
@@ -95,8 +95,8 @@ struct virtq {
 
     struct {
         volatile u8 status;
-        volatile u8 done;
-        u8 *buf;
+        bool done; // Protected by disk.lk.
+        Buf *buf;
     } info[NQUEUE];
 };
 
