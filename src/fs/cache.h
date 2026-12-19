@@ -39,6 +39,9 @@ typedef struct {
      */
     ListNode node;
 
+    // Owners plus callers already queued for this block (cache lock).
+    usize refs;
+
     /**
         @brief is the block already acquired by some thread or process?
 
@@ -78,7 +81,7 @@ typedef struct {
     /**
         @brief the real in-memory content of the block on disk.
      */
-    u8 data[BLOCK_SIZE];
+    u8 data[BLOCK_SIZE] __attribute__((aligned(8)));
 } Block;
 
 /**
@@ -104,6 +107,9 @@ typedef struct {
         @note only required by our test. Do NOT remove it.
      */
     usize ts;
+
+    // Bit i: this operation has already synced slot i of this checkpoint.
+    u64 touched;
 } OpContext;
 
 

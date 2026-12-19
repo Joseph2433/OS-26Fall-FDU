@@ -9,6 +9,7 @@ void proc_test();
 void vm_test();
 void user_proc_test();
 void io_test();
+void wait_state_test(void);
 unsigned rand();
 void srand(unsigned seed);
 

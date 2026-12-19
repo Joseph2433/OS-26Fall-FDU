@@ -19,6 +19,7 @@ typedef struct {
 void init_sem(Semaphore *, int val);
 void _post_sem(Semaphore *);
 WARN_RESULT bool _wait_sem(Semaphore *, bool alertable);
+void wait_sem_uninterruptible(Semaphore *); // Lab 4 interface.
 bool _get_sem(Semaphore *);
 WARN_RESULT int _query_sem(Semaphore *);
 void _lock_sem(Semaphore *);

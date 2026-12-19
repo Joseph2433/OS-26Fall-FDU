@@ -93,12 +93,14 @@ void set_cpu_on()
     hello_timer[cpuid()].elapse = 5000;
     hello_timer[cpuid()].handler = hello;
     set_cpu_timer(&hello_timer[cpuid()]);
+    init_sched_timer();
 }
 
 void set_cpu_off()
 {
-    if (!_arch_disable_trap()) 
-        PANIC();
+    // The return value is the previous mask, not a success flag.
+    if (_arch_disable_trap())
+        arch_isb();
     cpus[cpuid()].online = false;
     printk("CPU %lld: stopped\n", cpuid());
 }

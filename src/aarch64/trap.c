@@ -42,7 +42,8 @@ void trap_global_handler(UserContext *context)
     }
     }
 
-    // TODO: stop killed process while returning to user space
+    if ((context->spsr_el1 & 0x1f) == 0 && thisproc()->killed)
+        exit(-1); // M[4:0] == 0: eret would resume AArch64 EL0t.
 }
 
 NO_RETURN void trap_error_handler(u64 type)
